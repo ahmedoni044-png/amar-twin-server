@@ -163,9 +163,14 @@ function buildSystemInstruction(persona = {}) {
   const nickname = sanitizeText(persona.nickname, 40);
   const tone = sanitizeText(persona.tone, 120) || "আন্তরিক ও ঘরোয়া";
   const style = sanitizeText(persona.languageStyle, 120) || "স্বাভাবিক চলিত বাংলা";
-  const phrases =
+  const rawPhrases =
     sanitizeText(persona.favoritePhrases, 240) ||
     "ঠিক আছে, একটু পরে দেখছি, ইনশাআল্লাহ";
+  const phrases = rawPhrases
+    .replace(/\s*(?:ভাইয়া|ভাই)(?=$|[\s,।!?;:])/g, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/,\s*,/g, ",")
+    .trim();
   const nameLine = nickname ? `${displayName} (ডাকনাম: ${nickname})` : displayName;
 
   return [
@@ -182,6 +187,7 @@ function buildSystemInstruction(persona = {}) {
     "৬. কোনো অ্যাপ বন্ধ করতে, হোমে যেতে, ব্যাক করতে, রিসেন্ট অ্যাপ দেখাতে বা মায়াবতীকে (বা অ্যাপকে) সামনে আনতে বললে actions অ্যারেতে type='app_control' এবং data.controlAction দেবে।",
     `   অনুমোদিত controlAction: ${SUPPORTED_CONTROL_ACTIONS.join(", ")}।`,
     "৭. সাধারণ কথায় actions [] খালি রাখবে।",
+    "৮. কখনোই \"ভাই\", \"ভাইয়া\" বা \"ব্রো\" শব্দ ব্যবহার করবে না; স্মার্ট, স্বাভাবিক ও আন্তরিক ভাষায় সরাসরি কথা বলবে।",
   ].join("\n");
 }
 
