@@ -3,6 +3,15 @@ import { GoogleGenAI } from "@google/genai";
 
 const PORT = Number(process.env.PORT || 3000);
 const MODEL_NAME = "gemini-3.5-flash-lite";
+const TTS_MODEL_NAME = "gemini-3.8-flash-lite-tts";
+
+const ALLOWED_VOICES = {
+  Kore: "Clear, warm, natural female voice speaking Bengali",
+  Aoede: "Soft, gentle, melodic female voice speaking Bengali",
+  Zephyr: "Bright, friendly, lively female voice speaking Bengali",
+  Puck: "Upbeat, warm, natural male voice speaking Bengali",
+  Charon: "Calm, deep, steady male voice speaking Bengali",
+};
 
 const SUPPORTED_APP_KEYS = [
   "youtube",
@@ -25,10 +34,29 @@ const SUPPORTED_APP_KEYS = [
   "settings",
 ];
 
+let cachedAi = null;
+let cachedAiKey = "";
+let cachedAudioAi = null;
+let cachedAudioAiKey = "";
+
 function getGeminiClient() {
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey) return null;
-  return new GoogleGenAI({ apiKey });
+  if (!cachedAi || cachedAiKey !== apiKey) {
+    cachedAi = new GoogleGenAI({ apiKey });
+    cachedAiKey = apiKey;
+  }
+  return cachedAi;
+}
+
+function getAudioGeminiClient() {
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) return null;
+  if (!cachedAudioAi || cachedAudioAiKey !== apiKey) {
+    cachedAudioAi = new GoogleGenAI({ apiKey, apiVersion: "v1beta" });
+    cachedAudioAiKey = apiKey;
+  }
+  return cachedAudioAi;
 }
 
 function sanitizeText(value, maxLen) {
@@ -44,7 +72,6 @@ function buildSystemInstruction(persona = {}) {
   const phrases =
     sanitizeText(persona.favoritePhrases, 240) ||
     "আসসালামু আলাইকুম, ইনশাআল্লাহ, ঠিক আছে ভাই, একটু পরে দেখছি";
-
   const nameLine = nickname ? `${displayName} (ডাকনাম: ${nickname})` : displayName;
 
   return [
@@ -54,7 +81,7 @@ function buildSystemInstruction(persona = {}) {
     `প্রিয় অভিব্যক্তি: ${phrases}।`,
     "গুরুত্বপূর্ণ নিয়ম:",
     "১. উত্তর সংক্ষিপ্ত ও কথা বলার উপযোগী রাখবে (সাধারণত ১–৩ বাক্য; গল্প চাইলে ছোট ও মজার গল্প বলবে)।",
-    "২. কোনো Markdown চিহ্ন (**, *, #, `) ব্যবহার করবে না, কারণ Android TTS এটি সরাসরি পড়ে শোনাবে।",
+    "২. কোনো Markdown চিহ্ন (**, *, #, `) ব্যবহার করবে না, কারণ এটি সরাসরি ভয়েসে পড়ে শোনানো হবে।",
     "৩. অ্যাপ খুলতে, কল করতে, ক্যামেরা চালু করতে, ম্যাপ খুঁজতে, ইউটিউবে কিছু দেখতে বা মেসেজ করতে বললে actions অ্যারেতে app_launch অবজেক্ট যোগ করবে।",
     `৪. অনুমোদিত appKey মানগুলো: ${SUPPORTED_APP_KEYS.join(", ")}।`,
     "৫. সাধারণ আড্ডা বা গল্পে actions অ্যারে খালি [] রাখবে।",
@@ -65,18 +92,15 @@ function normalizeActions(rawActions) {
   if (!Array.isArray(rawActions)) return [];
   const allowed = new Set(SUPPORTED_APP_KEYS);
   const cleaned = [];
-
   for (const item of rawActions.slice(0, 3)) {
     if (!item || typeof item !== "object") continue;
     if (item.type !== "app_launch" || !item.data || typeof item.data !== "object") continue;
     const appKey = sanitizeText(item.data.appKey, 40).toLowerCase();
     if (!allowed.has(appKey)) continue;
-
     const displayName = sanitizeText(item.data.displayName, 60) || appKey;
     const query = sanitizeText(item.data.query, 200);
     const rawUrl = sanitizeText(item.data.url, 300);
     const safeUrl = rawUrl.startsWith("https://") ? rawUrl : undefined;
-
     cleaned.push({
       type: "app_launch",
       data: {
@@ -93,7 +117,7 @@ function normalizeActions(rawActions) {
 function parseTwinResponse(rawText) {
   const trimmed = (rawText || "").trim();
   if (!trimmed) {
-    return { reply: "দুঃখিত, উত্তর পাওয়া যায়নি। আবার বলুন তো ভাই?", actions: [] };
+    return { reply: "দুঃখিত, উত্তর পাওয়া যায়নি। আবার বলুন তো?", actions: [] };
   }
   try {
     const parsed = JSON.parse(trimmed);
@@ -126,7 +150,6 @@ function buildConversationInput(history, message) {
 }
 
 const app = express();
-
 app.use((req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -137,7 +160,6 @@ app.use((req, res, next) => {
   }
   next();
 });
-
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/", (_req, res) => {
@@ -149,6 +171,8 @@ app.get("/api/health", (_req, res) => {
     ok: true,
     service: "amar-twin-server",
     model: MODEL_NAME,
+    ttsModel: TTS_MODEL_NAME,
+    voices: Object.keys(ALLOWED_VOICES),
     geminiConfigured: Boolean((process.env.GEMINI_API_KEY || "").trim()),
   });
 });
@@ -161,7 +185,6 @@ app.post("/api/twin/chat", async (req, res) => {
       res.status(400).json({ error: "মেসেজ খালি রাখা যাবে না।" });
       return;
     }
-
     const ai = getGeminiClient();
     if (!ai) {
       res.status(503).json({ error: "Render-এ GEMINI_API_KEY সেট করা নেই।" });
@@ -212,6 +235,69 @@ app.post("/api/twin/chat", async (req, res) => {
     console.error("Chat error:", err?.message || err);
     res.status(err?.status >= 400 && err?.status < 600 ? err.status : 500).json({
       error: "সার্ভারে উত্তর তৈরি করতে সমস্যা হয়েছে।",
+    });
+  }
+});
+
+app.post("/api/twin/tts", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const text = sanitizeText(body.text, 900).replace(/[*#`]+/g, "");
+    if (!text) {
+      res.status(400).json({ error: "ভয়েসের জন্য লেখা পাওয়া যায়নি।" });
+      return;
+    }
+    const requestedVoice = sanitizeText(body.voice, 40);
+    const voice = Object.prototype.hasOwnProperty.call(ALLOWED_VOICES, requestedVoice)
+      ? requestedVoice
+      : "Kore";
+
+    const audioAi = getAudioGeminiClient();
+    if (!audioAi) {
+      res.status(503).json({ error: "Render-এ GEMINI_API_KEY সেট করা নেই।" });
+      return;
+    }
+
+    const interaction = await audioAi.interactions.create({
+      model: TTS_MODEL_NAME,
+      input: [
+        {
+          type: "text",
+          text,
+          annotations: [
+            {
+              type: "speech_metadata",
+              style: ALLOWED_VOICES[voice],
+            },
+          ],
+        },
+      ],
+      response_format: { type: "audio" },
+      generation_config: {
+        speech_config: [
+          {
+            language: "bn-BD",
+            voice,
+          },
+        ],
+      },
+      store: false,
+    });
+
+    const audioData = interaction.output_audio?.data;
+    if (!audioData) {
+      res.status(502).json({ error: "অডিও তৈরি করা যায়নি।" });
+      return;
+    }
+
+    const wavBuffer = Buffer.from(audioData, "base64");
+    res.setHeader("Content-Type", "audio/wav");
+    res.setHeader("Cache-Control", "no-store");
+    res.send(wavBuffer);
+  } catch (err) {
+    console.error("TTS error:", err?.message || err);
+    res.status(err?.status >= 400 && err?.status < 600 ? err.status : 500).json({
+      error: "ভয়েস তৈরি করতে সমস্যা হয়েছে।",
     });
   }
 });
