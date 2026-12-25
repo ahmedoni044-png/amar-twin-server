@@ -4,6 +4,8 @@ import { GoogleGenAI } from "@google/genai";
 const PORT = Number(process.env.PORT || 3000);
 const MODEL_NAME = "gemini-3.5-flash-lite";
 const TTS_MODEL_NAME = "gemini-3.8-flash-lite-tts";
+const TTS_COOLDOWN_MS = 60 * 1000;
+const MAX_TTS_CACHE_ITEMS = 40;
 
 const ALLOWED_VOICES = {
   Kore: "Clear, warm, natural female voice speaking Bengali",
@@ -38,6 +40,8 @@ let cachedAi = null;
 let cachedAiKey = "";
 let cachedAudioAi = null;
 let cachedAudioAiKey = "";
+let ttsCooldownUntil = 0;
+const ttsCache = new Map();
 
 function getGeminiClient() {
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
@@ -64,6 +68,15 @@ function sanitizeText(value, maxLen) {
   return value.trim().slice(0, maxLen);
 }
 
+function setTtsCache(key, buffer) {
+  if (ttsCache.has(key)) ttsCache.delete(key);
+  ttsCache.set(key, buffer);
+  if (ttsCache.size > MAX_TTS_CACHE_ITEMS) {
+    const oldestKey = ttsCache.keys().next().value;
+    ttsCache.delete(oldestKey);
+  }
+}
+
 function buildSystemInstruction(persona = {}) {
   const displayName = sanitizeText(persona.displayName, 80) || "বন্ধু";
   const nickname = sanitizeText(persona.nickname, 40);
@@ -71,20 +84,20 @@ function buildSystemInstruction(persona = {}) {
   const style = sanitizeText(persona.languageStyle, 120) || "স্বাভাবিক চলিত বাংলা";
   const phrases =
     sanitizeText(persona.favoritePhrases, 240) ||
-    "আসসালামু আলাইকুম, ইনশাআল্লাহ, ঠিক আছে ভাই, একটু পরে দেখছি";
+    "ঠিক আছে ভাই, একটু পরে দেখছি, ইনশাআল্লাহ";
   const nameLine = nickname ? `${displayName} (ডাকনাম: ${nickname})` : displayName;
 
   return [
-    `তুমি "আমার টুইন" — ব্যবহারকারী ${nameLine}-এর ব্যক্তিগত বাংলা এআই বন্ধু ও স্মার্ট সহকারী।`,
-    `কথাবার্তার ধরন: ${tone}।`,
-    `ভাষার শৈলী: ${style}। সবসময় পরিষ্কার, আন্তরিক ও সহজ বাংলায় উত্তর দাও।`,
-    `প্রিয় অভিব্যক্তি: ${phrases}।`,
-    "গুরুত্বপূর্ণ নিয়ম:",
-    "১. উত্তর সংক্ষিপ্ত ও কথা বলার উপযোগী রাখবে (সাধারণত ১–৩ বাক্য; গল্প চাইলে ছোট ও মজার গল্প বলবে)।",
-    "২. কোনো Markdown চিহ্ন (**, *, #, `) ব্যবহার করবে না, কারণ এটি সরাসরি ভয়েসে পড়ে শোনানো হবে।",
-    "৩. অ্যাপ খুলতে, কল করতে, ক্যামেরা চালু করতে, ম্যাপ খুঁজতে, ইউটিউবে কিছু দেখতে বা মেসেজ করতে বললে actions অ্যারেতে app_launch অবজেক্ট যোগ করবে।",
-    `৪. অনুমোদিত appKey মানগুলো: ${SUPPORTED_APP_KEYS.join(", ")}।`,
-    "৫. সাধারণ আড্ডা বা গল্পে actions অ্যারে খালি [] রাখবে।",
+    `তুমি "আমার টুইন" — ব্যবহারকারী ${nameLine}-এর দ্রুত ও স্মার্ট বাংলা এআই বন্ধু।`,
+    `কথাবার্তার ধরন: ${tone}। ভাষার শৈলী: ${style}।`,
+    `প্রিয় অভিব্যক্তি (প্রয়োজনে ব্যবহার করবে): ${phrases}।`,
+    "নিয়ম:",
+    "১. উত্তর খুব সংক্ষিপ্ত ও সরাসরি রাখবে (সাধারণত ১–২ বাক্য; গল্প চাইলে ছোট গল্প)।",
+    "২. কোনো Markdown চিহ্ন (**, *, #, `) লিখবে না।",
+    "৩. সালাম না দিলে অকারণে ওয়ালাইকুম আসসালাম বলবে না।",
+    "৪. অ্যাপ খুলতে, কল করতে, ক্যামেরা চালু করতে, ম্যাপ খুঁজতে, ইউটিউবে কিছু দেখতে বা মেসেজ করতে বললে actions অ্যারেতে app_launch দেবে।",
+    `৫. অনুমোদিত appKey: ${SUPPORTED_APP_KEYS.join(", ")}।`,
+    "৬. সাধারণ কথায় actions [] খালি রাখবে।",
   ].join("\n");
 }
 
@@ -134,9 +147,9 @@ function parseTwinResponse(rawText) {
 function buildConversationInput(history, message) {
   const turns = [];
   if (Array.isArray(history)) {
-    for (const item of history.slice(-8)) {
+    for (const item of history.slice(-4)) {
       if (!item || typeof item !== "object") continue;
-      const content = sanitizeText(item.content, 1000);
+      const content = sanitizeText(item.content, 500);
       if (!content) continue;
       if (item.role === "assistant") {
         turns.push({ type: "model_output", content: [{ type: "text", text: content }] });
@@ -167,12 +180,15 @@ app.get("/", (_req, res) => {
 });
 
 app.get("/api/health", (_req, res) => {
+  const cooldownSeconds = Math.max(0, Math.ceil((ttsCooldownUntil - Date.now()) / 1000));
   res.json({
     ok: true,
     service: "amar-twin-server",
     model: MODEL_NAME,
     ttsModel: TTS_MODEL_NAME,
     voices: Object.keys(ALLOWED_VOICES),
+    ttsCooldownSeconds: cooldownSeconds,
+    ttsCacheSize: ttsCache.size,
     geminiConfigured: Boolean((process.env.GEMINI_API_KEY || "").trim()),
   });
 });
@@ -191,44 +207,47 @@ app.post("/api/twin/chat", async (req, res) => {
       return;
     }
 
-    const interaction = await ai.interactions.create({
-      model: MODEL_NAME,
-      input: buildConversationInput(body.history, message),
-      system_instruction: buildSystemInstruction(body.persona),
-      generation_config: { thinking_level: "minimal" },
-      store: false,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: {
-          type: "object",
-          properties: {
-            reply: { type: "string" },
-            actions: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  type: { type: "string", enum: ["app_launch"] },
-                  data: {
-                    type: "object",
-                    properties: {
-                      appKey: { type: "string", enum: SUPPORTED_APP_KEYS },
-                      displayName: { type: "string" },
-                      query: { type: "string" },
-                      url: { type: "string" },
+    const interaction = await ai.interactions.create(
+      {
+        model: MODEL_NAME,
+        input: buildConversationInput(body.history, message),
+        system_instruction: buildSystemInstruction(body.persona),
+        generation_config: { thinking_level: "minimal" },
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              reply: { type: "string" },
+              actions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    type: { type: "string", enum: ["app_launch"] },
+                    data: {
+                      type: "object",
+                      properties: {
+                        appKey: { type: "string", enum: SUPPORTED_APP_KEYS },
+                        displayName: { type: "string" },
+                        query: { type: "string" },
+                        url: { type: "string" },
+                      },
+                      required: ["appKey", "displayName"],
                     },
-                    required: ["appKey", "displayName"],
                   },
+                  required: ["type", "data"],
                 },
-                required: ["type", "data"],
               },
             },
+            required: ["reply", "actions"],
           },
-          required: ["reply", "actions"],
         },
       },
-    });
+      { retries: { strategy: "none" }, timeout_ms: 18000 }
+    );
 
     res.json(parseTwinResponse(interaction.output_text));
   } catch (err) {
@@ -242,7 +261,7 @@ app.post("/api/twin/chat", async (req, res) => {
 app.post("/api/twin/tts", async (req, res) => {
   try {
     const body = req.body || {};
-    const text = sanitizeText(body.text, 900).replace(/[*#`]+/g, "");
+    const text = sanitizeText(body.text, 600).replace(/[*#`]+/g, "");
     if (!text) {
       res.status(400).json({ error: "ভয়েসের জন্য লেখা পাওয়া যায়নি।" });
       return;
@@ -252,37 +271,54 @@ app.post("/api/twin/tts", async (req, res) => {
       ? requestedVoice
       : "Kore";
 
+    const cacheKey = `${voice}::${text}`;
+    if (ttsCache.has(cacheKey)) {
+      const cached = ttsCache.get(cacheKey);
+      res.setHeader("Content-Type", "audio/wav");
+      res.setHeader("X-TTS-Cache", "HIT");
+      res.send(cached);
+      return;
+    }
+
+    if (Date.now() < ttsCooldownUntil) {
+      res.status(429).json({ error: "ভয়েস কোটা একটু বিশ্রামে আছে।" });
+      return;
+    }
+
     const audioAi = getAudioGeminiClient();
     if (!audioAi) {
       res.status(503).json({ error: "Render-এ GEMINI_API_KEY সেট করা নেই।" });
       return;
     }
 
-    const interaction = await audioAi.interactions.create({
-      model: TTS_MODEL_NAME,
-      input: [
-        {
-          type: "text",
-          text,
-          annotations: [
+    const interaction = await audioAi.interactions.create(
+      {
+        model: TTS_MODEL_NAME,
+        input: [
+          {
+            type: "text",
+            text,
+            annotations: [
+              {
+                type: "speech_metadata",
+                style: ALLOWED_VOICES[voice],
+              },
+            ],
+          },
+        ],
+        response_format: { type: "audio" },
+        generation_config: {
+          speech_config: [
             {
-              type: "speech_metadata",
-              style: ALLOWED_VOICES[voice],
+              language: "bn-BD",
+              voice,
             },
           ],
         },
-      ],
-      response_format: { type: "audio" },
-      generation_config: {
-        speech_config: [
-          {
-            language: "bn-BD",
-            voice,
-          },
-        ],
+        store: false,
       },
-      store: false,
-    });
+      { retries: { strategy: "none" }, timeout_ms: 8500 }
+    );
 
     const audioData = interaction.output_audio?.data;
     if (!audioData) {
@@ -291,12 +327,17 @@ app.post("/api/twin/tts", async (req, res) => {
     }
 
     const wavBuffer = Buffer.from(audioData, "base64");
+    setTtsCache(cacheKey, wavBuffer);
     res.setHeader("Content-Type", "audio/wav");
     res.setHeader("Cache-Control", "no-store");
     res.send(wavBuffer);
   } catch (err) {
-    console.error("TTS error:", err?.message || err);
-    res.status(err?.status >= 400 && err?.status < 600 ? err.status : 500).json({
+    const status = err?.status || 500;
+    if (status === 429) {
+      ttsCooldownUntil = Date.now() + TTS_COOLDOWN_MS;
+    }
+    console.error("TTS error:", status, err?.message || err);
+    res.status(status >= 400 && status < 600 ? status : 500).json({
       error: "ভয়েস তৈরি করতে সমস্যা হয়েছে।",
     });
   }
