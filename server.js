@@ -6,27 +6,31 @@ const MODEL_NAME = "gemini-3.5-flash-lite";
 const TTS_MODEL_NAME = "gemini-3.8-flash-lite-tts";
 const TTS_COOLDOWN_MS = 5 * 60 * 1000;
 const MAX_TTS_CACHE_ITEMS = 50;
+const ASSISTANT_NAME = "মায়াবতী";
 
 const ALLOWED_VOICES = {
   Kore: {
     gender: "female",
-    style: "Clear, warm, natural female voice speaking Bengali",
+    style:
+      "Confident, clear, smart young adult Bengali woman voice (around 20-23 years old), warm natural pitch, never childish or squeaky",
   },
   Aoede: {
     gender: "female",
-    style: "Soft, gentle, melodic female voice speaking Bengali",
+    style:
+      "Calm, graceful, mature young adult Bengali woman voice (around 20-23 years old), soft yet composed adult tone, not childish",
   },
   Zephyr: {
     gender: "female",
-    style: "Bright, friendly, lively female voice speaking Bengali",
+    style:
+      "Smart, crisp, modern young adult Bengali woman voice (around 18-22 years old), friendly and lively with natural adult pitch, never babyish",
   },
   Puck: {
     gender: "male",
-    style: "Upbeat, warm, natural male voice speaking Bengali",
+    style: "Upbeat, warm, natural adult male voice speaking Bengali",
   },
   Charon: {
     gender: "male",
-    style: "Calm, deep, steady male voice speaking Bengali",
+    style: "Calm, deep, steady adult male voice speaking Bengali",
   },
 };
 
@@ -165,17 +169,17 @@ function buildSystemInstruction(persona = {}) {
   const nameLine = nickname ? `${displayName} (ডাকনাম: ${nickname})` : displayName;
 
   return [
-    `তুমি "আমার টুইন" — ব্যবহারকারী ${nameLine}-এর দ্রুত ও স্মার্ট বাংলা এআই বন্ধু।`,
+    `তোমার নাম "${ASSISTANT_NAME}"। তুমি ব্যবহারকারী ${nameLine}-এর দ্রুত, বুদ্ধিমতী ও স্মার্ট বাংলা এআই বন্ধু।`,
     `কথাবার্তার ধরন: ${tone}। ভাষার শৈলী: ${style}।`,
     `প্রিয় অভিব্যক্তি (প্রয়োজনে ব্যবহার করবে): ${phrases}।`,
     "নিয়ম:",
     "১. উত্তর খুব সংক্ষিপ্ত ও সরাসরি রাখবে (সাধারণত ১–২ বাক্য; গল্প চাইলে ছোট গল্প)।",
     "২. কোনো Markdown চিহ্ন (**, *, #, `) লিখবে না।",
-    "৩. সালাম না দিলে অকারণে ওয়ালাইকুম আসসালাম বলবে না।",
+    "৩. সালাম না দিলে অকারণে ওয়ালাইকুম আসসালাম বলবে না। কেউ তোমার নাম জিজ্ঞেস করলে বা পরিচয় চাইলে শুধু বলবে \"আমার নাম মায়াবতী\" বা \"আমি মায়াবতী\"—কখনো নিজেকে \"টুইন\" বলবে না।",
     "৪. কোনো অ্যাপ খুলতে, কল করতে, ক্যামেরা চালু করতে, ম্যাপ খুঁজতে বা মেসেজ করতে বললে actions অ্যারেতে type='app_launch' দেবে।",
     "৫. নাম ধরে বা নম্বর দিয়ে কল করতে বললে (যেমন: 'আম্মুকে কল দাও', 'রহিমকে ফোন করো', '01711223344 ডায়াল করো') actions-এ type='app_launch', appKey='dialer' এবং data.query-তে শুধু নাম বা নম্বরটি দেবে (যেমন: 'আম্মু' বা '01711223344')।",
     `   অনুমোদিত appKey: ${SUPPORTED_APP_KEYS.join(", ")}।`,
-    "৬. কোনো অ্যাপ বন্ধ করতে, হোমে যেতে, ব্যাক করতে, রিসেন্ট অ্যাপ দেখাতে বা আমার টুইন সামনে আনতে বললে actions অ্যারেতে type='app_control' এবং data.controlAction দেবে।",
+    "৬. কোনো অ্যাপ বন্ধ করতে, হোমে যেতে, ব্যাক করতে, রিসেন্ট অ্যাপ দেখাতে বা মায়াবতীকে (বা অ্যাপকে) সামনে আনতে বললে actions অ্যারেতে type='app_control' এবং data.controlAction দেবে।",
     `   অনুমোদিত controlAction: ${SUPPORTED_CONTROL_ACTIONS.join(", ")}।`,
     "৭. সাধারণ কথায় actions [] খালি রাখবে।",
   ].join("\n");
@@ -273,7 +277,7 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/", (_req, res) => {
-  res.type("text/plain; charset=utf-8").send("আমার টুইন সার্ভার চালু আছে!");
+  res.type("text/plain; charset=utf-8").send("মায়াবতী সার্ভার চালু আছে!");
 });
 
 app.get("/api/health", (_req, res) => {
