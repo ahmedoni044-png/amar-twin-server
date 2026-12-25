@@ -4,15 +4,30 @@ import { GoogleGenAI } from "@google/genai";
 const PORT = Number(process.env.PORT || 3000);
 const MODEL_NAME = "gemini-3.5-flash-lite";
 const TTS_MODEL_NAME = "gemini-3.8-flash-lite-tts";
-const TTS_COOLDOWN_MS = 60 * 1000;
-const MAX_TTS_CACHE_ITEMS = 40;
+const TTS_COOLDOWN_MS = 5 * 60 * 1000;
+const MAX_TTS_CACHE_ITEMS = 50;
 
 const ALLOWED_VOICES = {
-  Kore: "Clear, warm, natural female voice speaking Bengali",
-  Aoede: "Soft, gentle, melodic female voice speaking Bengali",
-  Zephyr: "Bright, friendly, lively female voice speaking Bengali",
-  Puck: "Upbeat, warm, natural male voice speaking Bengali",
-  Charon: "Calm, deep, steady male voice speaking Bengali",
+  Kore: {
+    gender: "female",
+    style: "Clear, warm, natural female voice speaking Bengali",
+  },
+  Aoede: {
+    gender: "female",
+    style: "Soft, gentle, melodic female voice speaking Bengali",
+  },
+  Zephyr: {
+    gender: "female",
+    style: "Bright, friendly, lively female voice speaking Bengali",
+  },
+  Puck: {
+    gender: "male",
+    style: "Upbeat, warm, natural male voice speaking Bengali",
+  },
+  Charon: {
+    gender: "male",
+    style: "Calm, deep, steady male voice speaking Bengali",
+  },
 };
 
 const SUPPORTED_APP_KEYS = [
@@ -76,13 +91,67 @@ function sanitizeText(value, maxLen) {
   return value.trim().slice(0, maxLen);
 }
 
-function setTtsCache(key, buffer) {
+function setTtsCache(key, entry) {
   if (ttsCache.has(key)) ttsCache.delete(key);
-  ttsCache.set(key, buffer);
+  ttsCache.set(key, entry);
   if (ttsCache.size > MAX_TTS_CACHE_ITEMS) {
     const oldestKey = ttsCache.keys().next().value;
     ttsCache.delete(oldestKey);
   }
+}
+
+function splitBengaliChunks(text, maxLen = 175) {
+  const parts = text
+    .split(/(?<=[।!?,;:\n])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const chunks = [];
+  let current = "";
+  for (const part of parts) {
+    if (part.length > maxLen) {
+      if (current) {
+        chunks.push(current);
+        current = "";
+      }
+      const words = part.split(/\s+/);
+      for (const word of words) {
+        if ((current + " " + word).trim().length > maxLen) {
+          if (current) chunks.push(current);
+          current = word.slice(0, maxLen);
+        } else {
+          current = (current + " " + word).trim();
+        }
+      }
+    } else if ((current + " " + part).trim().length > maxLen) {
+      if (current) chunks.push(current);
+      current = part;
+    } else {
+      current = (current + " " + part).trim();
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks.length ? chunks : [text.slice(0, maxLen)];
+}
+
+async function fetchGoogleBengaliMp3(text) {
+  const chunks = splitBengaliChunks(text, 175).slice(0, 6);
+  const buffers = await Promise.all(
+    chunks.map(async (chunk) => {
+      const url =
+        "https://translate.google.com/translate_tts?ie=UTF-8&tl=bn&client=tw-ob&q=" +
+        encodeURIComponent(chunk);
+      const res = await fetch(url, {
+        headers: { "User-Agent": "Mozilla/5.0" },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!res.ok) {
+        throw new Error(`Fallback TTS HTTP ${res.status}`);
+      }
+      return Buffer.from(await res.arrayBuffer());
+    })
+  );
+  return Buffer.concat(buffers);
 }
 
 function buildSystemInstruction(persona = {}) {
@@ -92,7 +161,7 @@ function buildSystemInstruction(persona = {}) {
   const style = sanitizeText(persona.languageStyle, 120) || "স্বাভাবিক চলিত বাংলা";
   const phrases =
     sanitizeText(persona.favoritePhrases, 240) ||
-    "ঠিক আছে ভাই, একটু পরে দেখছি, ইনশাআল্লাহ";
+    "ঠিক আছে, একটু পরে দেখছি, ইনশাআল্লাহ";
   const nameLine = nickname ? `${displayName} (ডাকনাম: ${nickname})` : displayName;
 
   return [
@@ -104,10 +173,11 @@ function buildSystemInstruction(persona = {}) {
     "২. কোনো Markdown চিহ্ন (**, *, #, `) লিখবে না।",
     "৩. সালাম না দিলে অকারণে ওয়ালাইকুম আসসালাম বলবে না।",
     "৪. কোনো অ্যাপ খুলতে, কল করতে, ক্যামেরা চালু করতে, ম্যাপ খুঁজতে বা মেসেজ করতে বললে actions অ্যারেতে type='app_launch' দেবে।",
+    "৫. নাম ধরে বা নম্বর দিয়ে কল করতে বললে (যেমন: 'আম্মুকে কল দাও', 'রহিমকে ফোন করো', '01711223344 ডায়াল করো') actions-এ type='app_launch', appKey='dialer' এবং data.query-তে শুধু নাম বা নম্বরটি দেবে (যেমন: 'আম্মু' বা '01711223344')।",
     `   অনুমোদিত appKey: ${SUPPORTED_APP_KEYS.join(", ")}।`,
-    "৫. কোনো অ্যাপ বন্ধ করতে (যেমন: ইউটিউব বন্ধ করো / অ্যাপ ক্লোজ করো), হোমে যেতে, ব্যাক করতে, রিসেন্ট অ্যাপ দেখাতে বা আমার টুইন সামনে আনতে বললে actions অ্যারেতে type='app_control' এবং data.controlAction দেবে।",
+    "৬. কোনো অ্যাপ বন্ধ করতে, হোমে যেতে, ব্যাক করতে, রিসেন্ট অ্যাপ দেখাতে বা আমার টুইন সামনে আনতে বললে actions অ্যারেতে type='app_control' এবং data.controlAction দেবে।",
     `   অনুমোদিত controlAction: ${SUPPORTED_CONTROL_ACTIONS.join(", ")}।`,
-    "৬. সাধারণ কথায় actions [] খালি রাখবে।",
+    "৭. সাধারণ কথায় actions [] খালি রাখবে।",
   ].join("\n");
 }
 
@@ -213,6 +283,7 @@ app.get("/api/health", (_req, res) => {
     service: "amar-twin-server",
     model: MODEL_NAME,
     ttsModel: TTS_MODEL_NAME,
+    ttsFallback: "google-bn-female-mp3",
     voices: Object.keys(ALLOWED_VOICES),
     controls: SUPPORTED_CONTROL_ACTIONS,
     ttsCooldownSeconds: cooldownSeconds,
@@ -287,87 +358,97 @@ app.post("/api/twin/chat", async (req, res) => {
 });
 
 app.post("/api/twin/tts", async (req, res) => {
-  try {
-    const body = req.body || {};
-    const text = sanitizeText(body.text, 600).replace(/[*#`]+/g, "");
-    if (!text) {
-      res.status(400).json({ error: "ভয়েসের জন্য লেখা পাওয়া যায়নি।" });
-      return;
-    }
-    const requestedVoice = sanitizeText(body.voice, 40);
-    const voice = Object.prototype.hasOwnProperty.call(ALLOWED_VOICES, requestedVoice)
-      ? requestedVoice
-      : "Kore";
+  const body = req.body || {};
+  const text = sanitizeText(body.text, 600).replace(/[*#`]+/g, "");
+  if (!text) {
+    res.status(400).json({ error: "ভয়েসের জন্য লেখা পাওয়া যায়নি।" });
+    return;
+  }
+  const requestedVoice = sanitizeText(body.voice, 40);
+  const voice = Object.prototype.hasOwnProperty.call(ALLOWED_VOICES, requestedVoice)
+    ? requestedVoice
+    : "Kore";
+  const voiceMeta = ALLOWED_VOICES[voice];
 
-    const cacheKey = `${voice}::${text}`;
-    if (ttsCache.has(cacheKey)) {
-      const cached = ttsCache.get(cacheKey);
-      res.setHeader("Content-Type", "audio/wav");
-      res.setHeader("X-TTS-Cache", "HIT");
-      res.send(cached);
-      return;
-    }
+  const cacheKey = `${voice}::${text}`;
+  if (ttsCache.has(cacheKey)) {
+    const cached = ttsCache.get(cacheKey);
+    res.setHeader("Content-Type", cached.contentType);
+    res.setHeader("X-TTS-Source", cached.source);
+    res.setHeader("X-TTS-Cache", "HIT");
+    res.send(cached.buffer);
+    return;
+  }
 
-    if (Date.now() < ttsCooldownUntil) {
-      res.status(429).json({ error: "ভয়েস কোটা একটু বিশ্রামে আছে।" });
-      return;
-    }
-
+  // 1) Try Gemini TTS studio voices when not in 429 cooldown
+  if (Date.now() >= ttsCooldownUntil) {
     const audioAi = getAudioGeminiClient();
-    if (!audioAi) {
-      res.status(503).json({ error: "Render-এ GEMINI_API_KEY সেট করা নেই।" });
-      return;
-    }
-
-    const interaction = await audioAi.interactions.create(
-      {
-        model: TTS_MODEL_NAME,
-        input: [
+    if (audioAi) {
+      try {
+        const interaction = await audioAi.interactions.create(
           {
-            type: "text",
-            text,
-            annotations: [
+            model: TTS_MODEL_NAME,
+            input: [
               {
-                type: "speech_metadata",
-                style: ALLOWED_VOICES[voice],
+                type: "text",
+                text,
+                annotations: [
+                  {
+                    type: "speech_metadata",
+                    style: voiceMeta.style,
+                  },
+                ],
               },
             ],
-          },
-        ],
-        response_format: { type: "audio" },
-        generation_config: {
-          speech_config: [
-            {
-              language: "bn-BD",
-              voice,
+            response_format: { type: "audio" },
+            generation_config: {
+              speech_config: [{ language: "bn-BD", voice }],
             },
-          ],
-        },
-        store: false,
-      },
-      { retries: { strategy: "none" }, timeout_ms: 8500 }
-    );
-
-    const audioData = interaction.output_audio?.data;
-    if (!audioData) {
-      res.status(502).json({ error: "অডিও তৈরি করা যায়নি।" });
-      return;
+            store: false,
+          },
+          { retries: { strategy: "none" }, timeout_ms: 8000 }
+        );
+        const audioData = interaction.output_audio?.data;
+        if (audioData) {
+          const wavBuffer = Buffer.from(audioData, "base64");
+          setTtsCache(cacheKey, {
+            buffer: wavBuffer,
+            contentType: "audio/wav",
+            source: "gemini",
+          });
+          res.setHeader("Content-Type", "audio/wav");
+          res.setHeader("X-TTS-Source", "gemini");
+          res.setHeader("Cache-Control", "no-store");
+          res.send(wavBuffer);
+          return;
+        }
+      } catch (err) {
+        const status = err?.status || 500;
+        if (status === 429) {
+          ttsCooldownUntil = Date.now() + TTS_COOLDOWN_MS;
+        }
+        console.warn("Gemini TTS fallback triggered:", status, err?.message || err);
+      }
     }
+  }
 
-    const wavBuffer = Buffer.from(audioData, "base64");
-    setTtsCache(cacheKey, wavBuffer);
-    res.setHeader("Content-Type", "audio/wav");
-    res.setHeader("Cache-Control", "no-store");
-    res.send(wavBuffer);
-  } catch (err) {
-    const status = err?.status || 500;
-    if (status === 429) {
-      ttsCooldownUntil = Date.now() + TTS_COOLDOWN_MS;
-    }
-    console.error("TTS error:", status, err?.message || err);
-    res.status(status >= 400 && status < 600 ? status : 500).json({
-      error: "ভয়েস তৈরি করতে সমস্যা হয়েছে।",
+  // 2) Instant unlimited real Bengali female MP3 fallback (zero 429 limit)
+  try {
+    const mp3Buffer = await fetchGoogleBengaliMp3(text);
+    const sourceTag =
+      voiceMeta.gender === "female" ? "fallback-bn-female" : "fallback-bn-male";
+    setTtsCache(cacheKey, {
+      buffer: mp3Buffer,
+      contentType: "audio/mpeg",
+      source: sourceTag,
     });
+    res.setHeader("Content-Type", "audio/mpeg");
+    res.setHeader("X-TTS-Source", sourceTag);
+    res.setHeader("Cache-Control", "no-store");
+    res.send(mp3Buffer);
+  } catch (err) {
+    console.error("Fallback TTS error:", err?.message || err);
+    res.status(502).json({ error: "ভয়েস তৈরি করতে সমস্যা হয়েছে।" });
   }
 });
 
