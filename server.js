@@ -36,6 +36,14 @@ const SUPPORTED_APP_KEYS = [
   "settings",
 ];
 
+const SUPPORTED_CONTROL_ACTIONS = [
+  "close_app",
+  "go_home",
+  "go_back",
+  "open_recents",
+  "bring_twin",
+];
+
 let cachedAi = null;
 let cachedAiKey = "";
 let cachedAudioAi = null;
@@ -95,34 +103,53 @@ function buildSystemInstruction(persona = {}) {
     "১. উত্তর খুব সংক্ষিপ্ত ও সরাসরি রাখবে (সাধারণত ১–২ বাক্য; গল্প চাইলে ছোট গল্প)।",
     "২. কোনো Markdown চিহ্ন (**, *, #, `) লিখবে না।",
     "৩. সালাম না দিলে অকারণে ওয়ালাইকুম আসসালাম বলবে না।",
-    "৪. অ্যাপ খুলতে, কল করতে, ক্যামেরা চালু করতে, ম্যাপ খুঁজতে, ইউটিউবে কিছু দেখতে বা মেসেজ করতে বললে actions অ্যারেতে app_launch দেবে।",
-    `৫. অনুমোদিত appKey: ${SUPPORTED_APP_KEYS.join(", ")}।`,
+    "৪. কোনো অ্যাপ খুলতে, কল করতে, ক্যামেরা চালু করতে, ম্যাপ খুঁজতে বা মেসেজ করতে বললে actions অ্যারেতে type='app_launch' দেবে।",
+    `   অনুমোদিত appKey: ${SUPPORTED_APP_KEYS.join(", ")}।`,
+    "৫. কোনো অ্যাপ বন্ধ করতে (যেমন: ইউটিউব বন্ধ করো / অ্যাপ ক্লোজ করো), হোমে যেতে, ব্যাক করতে, রিসেন্ট অ্যাপ দেখাতে বা আমার টুইন সামনে আনতে বললে actions অ্যারেতে type='app_control' এবং data.controlAction দেবে।",
+    `   অনুমোদিত controlAction: ${SUPPORTED_CONTROL_ACTIONS.join(", ")}।`,
     "৬. সাধারণ কথায় actions [] খালি রাখবে।",
   ].join("\n");
 }
 
 function normalizeActions(rawActions) {
   if (!Array.isArray(rawActions)) return [];
-  const allowed = new Set(SUPPORTED_APP_KEYS);
+  const allowedApps = new Set(SUPPORTED_APP_KEYS);
+  const allowedControls = new Set(SUPPORTED_CONTROL_ACTIONS);
   const cleaned = [];
+
   for (const item of rawActions.slice(0, 3)) {
-    if (!item || typeof item !== "object") continue;
-    if (item.type !== "app_launch" || !item.data || typeof item.data !== "object") continue;
-    const appKey = sanitizeText(item.data.appKey, 40).toLowerCase();
-    if (!allowed.has(appKey)) continue;
-    const displayName = sanitizeText(item.data.displayName, 60) || appKey;
-    const query = sanitizeText(item.data.query, 200);
-    const rawUrl = sanitizeText(item.data.url, 300);
-    const safeUrl = rawUrl.startsWith("https://") ? rawUrl : undefined;
-    cleaned.push({
-      type: "app_launch",
-      data: {
-        appKey,
-        displayName,
-        ...(query ? { query } : {}),
-        ...(safeUrl ? { url: safeUrl } : {}),
-      },
-    });
+    if (!item || typeof item !== "object" || !item.data || typeof item.data !== "object") {
+      continue;
+    }
+
+    if (item.type === "app_launch") {
+      const appKey = sanitizeText(item.data.appKey, 40).toLowerCase();
+      if (!allowedApps.has(appKey)) continue;
+      const displayName = sanitizeText(item.data.displayName, 60) || appKey;
+      const query = sanitizeText(item.data.query, 200);
+      const rawUrl = sanitizeText(item.data.url, 300);
+      const safeUrl = rawUrl.startsWith("https://") ? rawUrl : undefined;
+      cleaned.push({
+        type: "app_launch",
+        data: {
+          appKey,
+          displayName,
+          ...(query ? { query } : {}),
+          ...(safeUrl ? { url: safeUrl } : {}),
+        },
+      });
+    } else if (item.type === "app_control") {
+      const controlAction = sanitizeText(item.data.controlAction, 40).toLowerCase();
+      if (!allowedControls.has(controlAction)) continue;
+      const displayName = sanitizeText(item.data.displayName, 60);
+      cleaned.push({
+        type: "app_control",
+        data: {
+          controlAction,
+          ...(displayName ? { displayName } : {}),
+        },
+      });
+    }
   }
   return cleaned;
 }
@@ -187,6 +214,7 @@ app.get("/api/health", (_req, res) => {
     model: MODEL_NAME,
     ttsModel: TTS_MODEL_NAME,
     voices: Object.keys(ALLOWED_VOICES),
+    controls: SUPPORTED_CONTROL_ACTIONS,
     ttsCooldownSeconds: cooldownSeconds,
     ttsCacheSize: ttsCache.size,
     geminiConfigured: Boolean((process.env.GEMINI_API_KEY || "").trim()),
@@ -226,16 +254,16 @@ app.post("/api/twin/chat", async (req, res) => {
                 items: {
                   type: "object",
                   properties: {
-                    type: { type: "string", enum: ["app_launch"] },
+                    type: { type: "string", enum: ["app_launch", "app_control"] },
                     data: {
                       type: "object",
                       properties: {
                         appKey: { type: "string", enum: SUPPORTED_APP_KEYS },
+                        controlAction: { type: "string", enum: SUPPORTED_CONTROL_ACTIONS },
                         displayName: { type: "string" },
                         query: { type: "string" },
                         url: { type: "string" },
                       },
-                      required: ["appKey", "displayName"],
                     },
                   },
                   required: ["type", "data"],
