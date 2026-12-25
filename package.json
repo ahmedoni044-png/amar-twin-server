@@ -1,0 +1,12 @@
+{
+  "name": "amar-twin-server",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@google/genai": "^2.4.0",
+    "express": "^4.21.2"
+  }
+}
