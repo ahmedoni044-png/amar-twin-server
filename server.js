@@ -2,7 +2,7 @@ import express from "express";
 import { GoogleGenAI } from "@google/genai";
 
 const PORT = Number(process.env.PORT || 3000);
-const MODEL_NAME = "gemini-helium";
+const MODEL_NAME = "gemini-3.5-flash-lite";
 
 const SUPPORTED_APP_KEYS = [
   "youtube",
