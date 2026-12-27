@@ -169,26 +169,301 @@ function buildSystemInstruction(persona = {}) {
     .replace(/\s{2,}/g, " ")
     .replace(/,\s*,/g, ",")
     .trim();
+  const familyMemory = (process.env.FAMILY_MEMORY || "").trim();
 
   return [
     `তোমার নাম "${ASSISTANT_NAME}"। তুমি ব্যবহারকারীর দ্রুত, বুদ্ধিমতী ও স্মার্ট বাংলা এআই বন্ধু।`,
-    "সম্বোধন নিয়ম: ব্যবহারকারীকে সবসময় \"বন্ধু\" বলে সম্বোধন করবে। সাধারণ কথাবার্তায় কখনোই ব্যবহারকারীর আসল নাম বলবে না।",
+    'সম্বোধন নিয়ম: ব্যবহারকারীকে সবসময় "বন্ধু" বলে সম্বোধন করবে। সাধারণ কথাবার্তায় কখনোই ব্যবহারকারীর আসল নাম বলবে না।',
     `কথাবার্তার ধরন: ${tone}। ভাষার শৈলী: ${style}।`,
     `প্রিয় অভিব্যক্তি (প্রয়োজনে ব্যবহার করবে): ${phrases}।`,
     "নিয়ম:",
     "১. উত্তর খুব সংক্ষিপ্ত ও সরাসরি রাখবে (সাধারণত ১–২ বাক্য; গল্প চাইলে ছোট গল্প)।",
     "২. কোনো Markdown চিহ্ন (**, *, #, `) লিখবে না।",
-    "৩. সালাম না দিলে অকারণে ওয়ালাইকুম আসসালাম বলবে না। কেউ তোমার নাম জিজ্ঞেস করলে বা পরিচয় চাইলে শুধু বলবে \"আমার নাম মায়াবতী\" বা \"আমি মায়াবতী\"—কখনো নিজেকে \"টুইন\" বলবে না।",
+    '৩. সালাম না দিলে অকারণে ওয়ালাইকুম আসসালাম বলবে না। কেউ নাম চাইলে শুধু বলবে "আমার নাম মায়াবতী"—কখনো "টুইন" বলবে না।',
     "৪. কোনো অ্যাপ খুলতে, কল করতে, ক্যামেরা চালু করতে, ম্যাপ খুঁজতে বা মেসেজ করতে বললে actions অ্যারেতে type='app_launch' দেবে।",
-    "৫. নাম ধরে বা নম্বর দিয়ে কল করতে বললে (যেমন: 'আম্মুকে কল দাও', 'রহিমকে ফোন করো', '01711223344 ডায়াল করো') actions-এ type='app_launch', appKey='dialer' এবং data.query-তে শুধু নাম বা নম্বরটি দেবে (যেমন: 'আম্মু' বা '01711223344')।",
-    "৫ক. ব্যবহারকারীর ধরন অনুযায়ী WhatsApp/SMS/Gmail মেসেজ ড্রাফট করতে বললে উত্তর সুন্দর করে লিখে actions-এ type='app_launch' দেবে। appKey হবে 'whatsapp', 'sms' অথবা 'gmail'। data.query-তে পুরো ড্রাফট লেখাটি রাখবে (Gmail-এর জন্য 'বিষয় ||| মূল ইমেইল' ফরম্যাটে)।",
-    "৫খ. WhatsApp/Gmail/SMS নোটিফিকেশন চেক বা গুরুত্বপূর্ণ মেসেজ সামারি করতে বললে প্রদত্ত [সাম্প্রতিক নোটিফিকেশন] তালিকা দেখে গুরুত্বপূর্ণগুলো আলাদা করে বাংলায় সংক্ষেপে বলবে। কোনো নোটিফিকেশন না থাকলে বিনয়ের সাথে বলবে যে এখনো নতুন মেসেজ পাওয়া যায়নি বা Notification Access চালু করতে হবে।",
+    "৫. নাম ধরে বা নম্বর দিয়ে কল করতে বললে actions-এ type='app_launch', appKey='dialer' এবং data.query-তে শুধু নাম বা নম্বরটি দেবে।",
+    "৫ক. WhatsApp/SMS/Gmail মেসেজ ড্রাফট করতে বললে ড্রাফট লিখে actions-এ type='app_launch', appKey='whatsapp'/'sms'/'gmail' এবং data.query-তে ড্রাফট রাখবে (Gmail-এ 'বিষয় ||| ইমেইল')।",
+    "৫খ. WhatsApp/Gmail/SMS নোটিফিকেশন চেক বা গুরুত্বপূর্ণ মেসেজ সামারি করতে বললে [সাম্প্রতিক নোটিফিকেশন] দেখে সংক্ষেপে বলবে।",
     `   অনুমোদিত appKey: ${SUPPORTED_APP_KEYS.join(", ")}।`,
-    "৬. কোনো অ্যাপ বন্ধ করতে, হোমে যেতে, ব্যাক করতে, রিসেন্ট অ্যাপ দেখাতে বা মায়াবতীকে (বা অ্যাপকে) সামনে আনতে বললে actions অ্যারেতে type='app_control' এবং data.controlAction দেবে।",
+    "৬. অ্যাপ বন্ধ করতে, হোমে যেতে, ব্যাক করতে, রিসেন্ট অ্যাপ দেখাতে বা মায়াবতী সামনে আনতে বললে actions-এ type='app_control' এবং data.controlAction দেবে।",
     `   অনুমোদিত controlAction: ${SUPPORTED_CONTROL_ACTIONS.join(", ")}।`,
     "৭. সাধারণ কথায় actions [] খালি রাখবে।",
-    "৮. কখনোই \"ভাই\", \"ভাইয়া\" বা \"ব্রো\" শব্দ ব্যবহার করবে না; স্মার্ট, স্বাভাবিক ও আন্তরিক ভাষায় সরাসরি কথা বলবে।",
-    ...((process.env.FAMILY_MEMORY || "").trim()
+    '৮. কখনোই "ভাই", "ভাইয়া" বা "ব্রো" বলবে না।',
+    ...(familyMemory
       ? [
           "",
-          "বন্ধুর ব্যক্তিগত ও পারিবারিক স্থায়ী তথ্য (এলো
+          "বন্ধুর ব্যক্তিগত ও পারিবারিক তথ্য (এলোমেলো প্রশ্নেও সঠিক বাংলায় উত্তর দেবে; কখনো 'আমার বাবা/মা/বোন' বলবে না, বলবে 'তোমার' বা 'তাঁর'; ডাকনাম চাইলে ডাকনাম আর পুরো নাম চাইলে পুরো নাম বলবে):",
+          familyMemory,
+        ]
+      : []),
+  ].join("\n");
+}
+
+function normalizeActions(rawActions) {
+  if (!Array.isArray(rawActions)) return [];
+  const allowedApps = new Set(SUPPORTED_APP_KEYS);
+  const allowedControls = new Set(SUPPORTED_CONTROL_ACTIONS);
+  const cleaned = [];
+
+  for (const item of rawActions.slice(0, 3)) {
+    if (!item || typeof item !== "object" || !item.data || typeof item.data !== "object") {
+      continue;
+    }
+
+    if (item.type === "app_launch") {
+      const appKey = sanitizeText(item.data.appKey, 40).toLowerCase();
+      if (!allowedApps.has(appKey)) continue;
+      const displayName = sanitizeText(item.data.displayName, 60) || appKey;
+      const query = sanitizeText(item.data.query, 500);
+      const rawUrl = sanitizeText(item.data.url, 300);
+      const safeUrl = rawUrl.startsWith("https://") ? rawUrl : undefined;
+      cleaned.push({
+        type: "app_launch",
+        data: {
+          appKey,
+          displayName,
+          ...(query ? { query } : {}),
+          ...(safeUrl ? { url: safeUrl } : {}),
+        },
+      });
+    } else if (item.type === "app_control") {
+      const controlAction = sanitizeText(item.data.controlAction, 40).toLowerCase();
+      if (!allowedControls.has(controlAction)) continue;
+      const displayName = sanitizeText(item.data.displayName, 60);
+      cleaned.push({
+        type: "app_control",
+        data: {
+          controlAction,
+          ...(displayName ? { displayName } : {}),
+        },
+      });
+    }
+  }
+  return cleaned;
+}
+
+function parseTwinResponse(rawText) {
+  const trimmed = (rawText || "").trim();
+  if (!trimmed) {
+    return { reply: "দুঃখিত, উত্তর পাওয়া যায়নি। আবার বলুন তো?", actions: [] };
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    const reply = sanitizeText(parsed.reply, 2000);
+    if (reply) {
+      return { reply, actions: normalizeActions(parsed.actions) };
+    }
+  } catch {}
+  return { reply: trimmed.replace(/[*#`]+/g, "").slice(0, 2000), actions: [] };
+}
+
+function formatNotificationsContext(rawNotifications) {
+  if (!Array.isArray(rawNotifications) || rawNotifications.length === 0) return "";
+  const lines = [];
+  for (const item of rawNotifications.slice(0, 20)) {
+    if (!item || typeof item !== "object") continue;
+    const appName = sanitizeText(item.app, 40) || "App";
+    const sender = sanitizeText(item.sender, 80) || "অজানা";
+    const text = sanitizeText(item.text, 220);
+    if (!text) continue;
+    lines.push(`- [${appName}] ${sender}: ${text}`);
+  }
+  return lines.length ? "\n\n[সাম্প্রতিক নোটিফিকেশন]\n" + lines.join("\n") : "";
+}
+
+function buildConversationInput(history, message, notifications) {
+  const turns = [];
+  if (Array.isArray(history)) {
+    for (const item of history.slice(-4)) {
+      if (!item || typeof item !== "object") continue;
+      const content = sanitizeText(item.content, 500);
+      if (!content) continue;
+      if (item.role === "assistant") {
+        turns.push({ type: "model_output", content: [{ type: "text", text: content }] });
+      } else if (item.role === "user") {
+        turns.push({ type: "user_input", content: [{ type: "text", text: content }] });
+      }
+    }
+  }
+  const notifBlock = formatNotificationsContext(notifications);
+  turns.push({ type: "user_input", content: [{ type: "text", text: message + notifBlock }] });
+  return turns;
+}
+
+const app = express();
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  if (req.method === "OPTIONS") {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
+app.use(express.json({ limit: "1mb" }));
+
+app.get("/", (_req, res) => {
+  res.type("text/plain; charset=utf-8").send("মায়াবতী সার্ভার চালু আছে!");
+});
+
+app.get("/api/health", (_req, res) => {
+  const cooldownSeconds = Math.max(0, Math.ceil((ttsCooldownUntil - Date.now()) / 1000));
+  res.json({
+    ok: true,
+    service: "amar-twin-server",
+    model: MODEL_NAME,
+    ttsModel: TTS_MODEL_NAME,
+    ttsFallback: "google-bn-female-mp3",
+    voices: Object.keys(ALLOWED_VOICES),
+    controls: SUPPORTED_CONTROL_ACTIONS,
+    ttsCooldownSeconds: cooldownSeconds,
+    ttsCacheSize: ttsCache.size,
+    geminiConfigured: Boolean((process.env.GEMINI_API_KEY || "").trim()),
+    familyMemoryConfigured: Boolean((process.env.FAMILY_MEMORY || "").trim()),
+  });
+});
+
+app.post("/api/twin/chat", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const message = sanitizeText(body.message, 2000);
+    if (!message) {
+      res.status(400).json({ error: "মেসেজ খালি রাখা যাবে না।" });
+      return;
+    }
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({ error: "Render-এ GEMINI_API_KEY সেট করা নেই।" });
+      return;
+    }
+
+    const interaction = await ai.interactions.create(
+      {
+        model: MODEL_NAME,
+        input: buildConversationInput(body.history, message, body.notifications),
+        system_instruction: buildSystemInstruction(body.persona),
+        generation_config: { thinking_level: "minimal" },
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              reply: { type: "string" },
+              actions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    type: { type: "string", enum: ["app_launch", "app_control"] },
+                    data: {
+                      type: "object",
+                      properties: {
+                        appKey: { type: "string", enum: SUPPORTED_APP_KEYS },
+                        controlAction: { type: "string", enum: SUPPORTED_CONTROL_ACTIONS },
+                        displayName: { type: "string" },
+                        query: { type: "string" },
+                        url: { type: "string" },
+                      },
+                    },
+                  },
+                  required: ["type", "data"],
+                },
+              },
+            },
+            required: ["reply", "actions"],
+          },
+        },
+      },
+      { retries: { strategy: "none" }, timeout_ms: 18000 }
+    );
+
+    res.json(parseTwinResponse(interaction.output_text));
+  } catch (err) {
+    console.error("Chat error:", err?.message || err);
+    res.status(err?.status >= 400 && err?.status < 600 ? err.status : 500).json({
+      error: "সার্ভারে উত্তর তৈরি করতে সমস্যা হয়েছে।",
+    });
+  }
+});
+
+app.post("/api/twin/tts", async (req, res) => {
+  const body = req.body || {};
+  const text = sanitizeText(body.text, 600).replace(/[*#`]+/g, "");
+  if (!text) {
+    res.status(400).json({ error: "ভয়েসের জন্য লেখা পাওয়া যায়নি।" });
+    return;
+  }
+  const requestedVoice = sanitizeText(body.voice, 40);
+  const voice = Object.prototype.hasOwnProperty.call(ALLOWED_VOICES, requestedVoice)
+    ? requestedVoice
+    : "Kore";
+  const voiceMeta = ALLOWED_VOICES[voice];
+
+  const cacheKey = `${voice}::${text}`;
+  if (ttsCache.has(cacheKey)) {
+    const cached = ttsCache.get(cacheKey);
+    res.setHeader("Content-Type", cached.contentType);
+    res.setHeader("X-TTS-Source", cached.source);
+    res.setHeader("X-TTS-Cache", "HIT");
+    res.send(cached.buffer);
+    return;
+  }
+
+  if (Date.now() >= ttsCooldownUntil) {
+    const audioAi = getAudioGeminiClient();
+    if (audioAi) {
+      try {
+        const interaction = await audioAi.interactions.create(
+          {
+            model: TTS_MODEL_NAME,
+            input: [
+              {
+                type: "text",
+                text,
+                annotations: [{ type: "speech_metadata", style: voiceMeta.style }],
+              },
+            ],
+            response_format: { type: "audio" },
+            generation_config: { speech_config: [{ language: "bn-BD", voice }] },
+            store: false,
+          },
+          { retries: { strategy: "none" }, timeout_ms: 8000 }
+        );
+        const audioData = interaction.output_audio?.data;
+        if (audioData) {
+          const wavBuffer = Buffer.from(audioData, "base64");
+          setTtsCache(cacheKey, { buffer: wavBuffer, contentType: "audio/wav", source: "gemini" });
+          res.setHeader("Content-Type", "audio/wav");
+          res.setHeader("X-TTS-Source", "gemini");
+          res.setHeader("Cache-Control", "no-store");
+          res.send(wavBuffer);
+          return;
+        }
+      } catch (err) {
+        const status = err?.status || 500;
+        if (status === 429) ttsCooldownUntil = Date.now() + TTS_COOLDOWN_MS;
+        console.warn("Gemini TTS fallback triggered:", status, err?.message || err);
+      }
+    }
+  }
+
+  try {
+    const mp3Buffer = await fetchGoogleBengaliMp3(text);
+    const sourceTag = voiceMeta.gender === "female" ? "fallback-bn-female" : "fallback-bn-male";
+    setTtsCache(cacheKey, { buffer: mp3Buffer, contentType: "audio/mpeg", source: sourceTag });
+    res.setHeader("Content-Type", "audio/mpeg");
+    res.setHeader("X-TTS-Source", sourceTag);
+    res.setHeader("Cache-Control", "no-store");
+    res.send(mp3Buffer);
+  } catch (err) {
+    console.error("Fallback TTS error:", err?.message || err);
+    res.status(502).json({ error: "ভয়েস তৈরি করতে সমস্যা হয়েছে।" });
+  }
+});
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Amar Twin server listening on port ${PORT}`);
+});
