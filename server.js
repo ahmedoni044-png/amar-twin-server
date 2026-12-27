@@ -36,6 +36,7 @@ const ALLOWED_VOICES = {
 
 const SUPPORTED_APP_KEYS = [
   "youtube",
+  "youtube_play",
   "whatsapp",
   "whatsapp_business",
   "facebook",
@@ -184,6 +185,7 @@ function buildSystemInstruction(persona = {}) {
     "৫. নাম ধরে বা নম্বর দিয়ে কল করতে বললে actions-এ type='app_launch', appKey='dialer' এবং data.query-তে শুধু নাম বা নম্বরটি দেবে।",
     "৫ক. WhatsApp/SMS/Gmail মেসেজ ড্রাফট করতে বললে ড্রাফট লিখে actions-এ type='app_launch', appKey='whatsapp'/'sms'/'gmail' এবং data.query-তে ড্রাফট রাখবে (Gmail-এ 'বিষয় ||| ইমেইল')।",
     "৫খ. WhatsApp/Gmail/SMS নোটিফিকেশন চেক বা গুরুত্বপূর্ণ মেসেজ সামারি করতে বললে [সাম্প্রতিক নোটিফিকেশন] দেখে সংক্ষেপে বলবে।",
+    "৫গ. কোনো গান, গজল, ওয়াজ, নাটক বা ভিডিও ইউটিউবে সরাসরি প্লে/চালাতে বললে (যেমন: 'তুমি রবে নীরবে গানটি প্লে করো', 'কেসারিয়া গান চালাও') actions-এ type='app_launch', appKey='youtube_play' এবং data.query-তে শুধু গান/ভিডিওর নামটি দেবে। শুধু ইউটিউব খুলতে বললে appKey='youtube' দেবে।",
     `   অনুমোদিত appKey: ${SUPPORTED_APP_KEYS.join(", ")}।`,
     "৬. অ্যাপ বন্ধ করতে, হোমে যেতে, ব্যাক করতে, রিসেন্ট অ্যাপ দেখাতে বা মায়াবতী সামনে আনতে বললে actions-এ type='app_control' এবং data.controlAction দেবে।",
     `   অনুমোদিত controlAction: ${SUPPORTED_CONTROL_ACTIONS.join(", ")}।`,
@@ -255,6 +257,49 @@ function parseTwinResponse(rawText) {
     }
   } catch {}
   return { reply: trimmed.replace(/[*#`]+/g, "").slice(0, 2000), actions: [] };
+}
+
+async function findYoutubeVideoId(query) {
+  try {
+    const url = "https://www.youtube.com/results?search_query=" + encodeURIComponent(query);
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9,bn;q=0.8",
+      },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const m1 = html.match(/"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"/);
+    if (m1?.[1]) return m1[1];
+    const m2 = html.match(/"videoId":"([A-Za-z0-9_-]{11})"/);
+    return m2?.[1] || null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveYoutubePlayActions(actions) {
+  if (!Array.isArray(actions)) return;
+  for (const act of actions) {
+    if (act?.type !== "app_launch" || act?.data?.appKey !== "youtube_play") continue;
+    const q = sanitizeText(act.data.query, 150);
+    if (!q) {
+      act.data.appKey = "youtube";
+      continue;
+    }
+    const videoId = await findYoutubeVideoId(q);
+    if (videoId) {
+      act.data = {
+        appKey: "youtube_play",
+        displayName: "ইউটিউব প্লে",
+        url: `https://www.youtube.com/watch?v=${videoId}`,
+      };
+    } else {
+      act.data = { appKey: "youtube", displayName: "youtube", query: q };
+    }
+  }
 }
 
 function formatNotificationsContext(rawNotifications) {
@@ -380,7 +425,9 @@ app.post("/api/twin/chat", async (req, res) => {
       { retries: { strategy: "none" }, timeout_ms: 18000 }
     );
 
-    res.json(parseTwinResponse(interaction.output_text));
+    const parsed = parseTwinResponse(interaction.output_text);
+    await resolveYoutubePlayActions(parsed.actions);
+    res.json(parsed);
   } catch (err) {
     console.error("Chat error:", err?.message || err);
     res.status(err?.status >= 400 && err?.status < 600 ? err.status : 500).json({
