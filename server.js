@@ -183,6 +183,8 @@ function buildSystemInstruction(persona = {}) {
     "৩. সালাম না দিলে অকারণে ওয়ালাইকুম আসসালাম বলবে না। কেউ তোমার নাম জিজ্ঞেস করলে বা পরিচয় চাইলে শুধু বলবে \"আমার নাম মায়াবতী\" বা \"আমি মায়াবতী\"—কখনো নিজেকে \"টুইন\" বলবে না।",
     "৪. কোনো অ্যাপ খুলতে, কল করতে, ক্যামেরা চালু করতে, ম্যাপ খুঁজতে বা মেসেজ করতে বললে actions অ্যারেতে type='app_launch' দেবে।",
     "৫. নাম ধরে বা নম্বর দিয়ে কল করতে বললে (যেমন: 'আম্মুকে কল দাও', 'রহিমকে ফোন করো', '01711223344 ডায়াল করো') actions-এ type='app_launch', appKey='dialer' এবং data.query-তে শুধু নাম বা নম্বরটি দেবে (যেমন: 'আম্মু' বা '01711223344')।",
+    "৫ক. ব্যবহারকারীর ধরন অনুযায়ী WhatsApp/SMS/Gmail মেসেজ ড্রাফট করতে বললে উত্তর সুন্দর করে লিখে actions-এ type='app_launch' দেবে। appKey হবে 'whatsapp', 'sms' অথবা 'gmail'। data.query-তে পুরো ড্রাফট লেখাটি রাখবে (Gmail-এর জন্য 'বিষয় ||| মূল ইমেইল' ফরম্যাটে)।",
+    "৫খ. WhatsApp/Gmail/SMS নোটিফিকেশন চেক বা গুরুত্বপূর্ণ মেসেজ সামারি করতে বললে প্রদত্ত [সাম্প্রতিক নোটিফিকেশন] তালিকা দেখে গুরুত্বপূর্ণগুলো আলাদা করে বাংলায় সংক্ষেপে বলবে। কোনো নোটিফিকেশন না থাকলে বিনয়ের সাথে বলবে যে এখনো নতুন মেসেজ পাওয়া যায়নি বা Notification Access চালু করতে হবে।",
     `   অনুমোদিত appKey: ${SUPPORTED_APP_KEYS.join(", ")}।`,
     "৬. কোনো অ্যাপ বন্ধ করতে, হোমে যেতে, ব্যাক করতে, রিসেন্ট অ্যাপ দেখাতে বা মায়াবতীকে (বা অ্যাপকে) সামনে আনতে বললে actions অ্যারেতে type='app_control' এবং data.controlAction দেবে।",
     `   অনুমোদিত controlAction: ${SUPPORTED_CONTROL_ACTIONS.join(", ")}।`,
@@ -206,7 +208,7 @@ function normalizeActions(rawActions) {
       const appKey = sanitizeText(item.data.appKey, 40).toLowerCase();
       if (!allowedApps.has(appKey)) continue;
       const displayName = sanitizeText(item.data.displayName, 60) || appKey;
-      const query = sanitizeText(item.data.query, 200);
+      const query = sanitizeText(item.data.query, 500);
       const rawUrl = sanitizeText(item.data.url, 300);
       const safeUrl = rawUrl.startsWith("https://") ? rawUrl : undefined;
       cleaned.push({
@@ -251,7 +253,21 @@ function parseTwinResponse(rawText) {
   return { reply: trimmed.replace(/[*#`]+/g, "").slice(0, 2000), actions: [] };
 }
 
-function buildConversationInput(history, message) {
+function formatNotificationsContext(rawNotifications) {
+  if (!Array.isArray(rawNotifications) || rawNotifications.length === 0) return "";
+  const lines = [];
+  for (const item of rawNotifications.slice(0, 20)) {
+    if (!item || typeof item !== "object") continue;
+    const appName = sanitizeText(item.app, 40) || "App";
+    const sender = sanitizeText(item.sender, 80) || "অজানা";
+    const text = sanitizeText(item.text, 220);
+    if (!text) continue;
+    lines.push(`- [${appName}] ${sender}: ${text}`);
+  }
+  return lines.length ? "\n\n[সাম্প্রতিক নোটিফিকেশন]\n" + lines.join("\n") : "";
+}
+
+function buildConversationInput(history, message, notifications) {
   const turns = [];
   if (Array.isArray(history)) {
     for (const item of history.slice(-4)) {
@@ -265,7 +281,8 @@ function buildConversationInput(history, message) {
       }
     }
   }
-  turns.push({ type: "user_input", content: [{ type: "text", text: message }] });
+  const notifBlock = formatNotificationsContext(notifications);
+  turns.push({ type: "user_input", content: [{ type: "text", text: message + notifBlock }] });
   return turns;
 }
 
@@ -319,7 +336,7 @@ app.post("/api/twin/chat", async (req, res) => {
     const interaction = await ai.interactions.create(
       {
         model: MODEL_NAME,
-        input: buildConversationInput(body.history, message),
+        input: buildConversationInput(body.history, message, body.notifications),
         system_instruction: buildSystemInstruction(body.persona),
         generation_config: { thinking_level: "minimal" },
         store: false,
