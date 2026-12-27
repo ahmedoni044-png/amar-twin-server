@@ -40,6 +40,7 @@ const SUPPORTED_APP_KEYS = [
   "whatsapp",
   "whatsapp_business",
   "facebook",
+  "facebook_group",
   "messenger",
   "instagram",
   "telegram",
@@ -110,7 +111,6 @@ function splitBengaliChunks(text, maxLen = 175) {
     .split(/(?<=[।!?,;:\n])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
-
   const chunks = [];
   let current = "";
   for (const part of parts) {
@@ -186,6 +186,7 @@ function buildSystemInstruction(persona = {}) {
     "৫ক. WhatsApp/SMS/Gmail মেসেজ ড্রাফট করতে বললে ড্রাফট লিখে actions-এ type='app_launch', appKey='whatsapp'/'sms'/'gmail' এবং data.query-তে ড্রাফট রাখবে (Gmail-এ 'বিষয় ||| ইমেইল')।",
     "৫খ. WhatsApp/Gmail/SMS নোটিফিকেশন চেক বা গুরুত্বপূর্ণ মেসেজ সামারি করতে বললে [সাম্প্রতিক নোটিফিকেশন] দেখে সংক্ষেপে বলবে।",
     "৫গ. কোনো গান, গজল, ওয়াজ, নাটক বা ভিডিও ইউটিউবে সরাসরি প্লে/চালাতে বললে (যেমন: 'তুমি রবে নীরবে গানটি প্লে করো', 'কেসারিয়া গান চালাও') actions-এ type='app_launch', appKey='youtube_play' এবং data.query-তে শুধু গান/ভিডিওর নামটি দেবে। শুধু ইউটিউব খুলতে বললে appKey='youtube' দেবে।",
+    "৫ঘ. ফেসবুকে কোনো গ্রুপ খুঁজতে বা সার্চ করতে বললে (যেমন: 'ফেসবুকে ঢাকা জব গ্রুপ খুঁজে দাও', 'বাইক গ্রুপ দেখাও') actions-এ type='app_launch', appKey='facebook_group' এবং data.query-তে শুধু গ্রুপের বিষয়/নামটি দেবে। শুধু ফেসবুক খুলতে বললে appKey='facebook' দেবে।",
     `   অনুমোদিত appKey: ${SUPPORTED_APP_KEYS.join(", ")}।`,
     "৬. অ্যাপ বন্ধ করতে, হোমে যেতে, ব্যাক করতে, রিসেন্ট অ্যাপ দেখাতে বা মায়াবতী সামনে আনতে বললে actions-এ type='app_control' এবং data.controlAction দেবে।",
     `   অনুমোদিত controlAction: ${SUPPORTED_CONTROL_ACTIONS.join(", ")}।`,
@@ -206,12 +207,10 @@ function normalizeActions(rawActions) {
   const allowedApps = new Set(SUPPORTED_APP_KEYS);
   const allowedControls = new Set(SUPPORTED_CONTROL_ACTIONS);
   const cleaned = [];
-
   for (const item of rawActions.slice(0, 3)) {
     if (!item || typeof item !== "object" || !item.data || typeof item.data !== "object") {
       continue;
     }
-
     if (item.type === "app_launch") {
       const appKey = sanitizeText(item.data.appKey, 40).toLowerCase();
       if (!allowedApps.has(appKey)) continue;
@@ -264,7 +263,8 @@ async function findYoutubeVideoId(query) {
     const url = "https://www.youtube.com/results?search_query=" + encodeURIComponent(query);
     const res = await fetch(url, {
       headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
         "Accept-Language": "en-US,en;q=0.9,bn;q=0.8",
       },
       signal: AbortSignal.timeout(4500),
@@ -283,7 +283,21 @@ async function findYoutubeVideoId(query) {
 async function resolveYoutubePlayActions(actions) {
   if (!Array.isArray(actions)) return;
   for (const act of actions) {
-    if (act?.type !== "app_launch" || act?.data?.appKey !== "youtube_play") continue;
+    if (act?.type !== "app_launch") continue;
+    if (act?.data?.appKey === "facebook_group") {
+      const q = sanitizeText(act.data.query, 150);
+      if (!q) {
+        act.data = { appKey: "facebook", displayName: "facebook" };
+      } else {
+        act.data = {
+          appKey: "facebook_group",
+          displayName: "ফেসবুক গ্রুপ",
+          url: "https://www.facebook.com/search/groups/?q=" + encodeURIComponent(q),
+        };
+      }
+      continue;
+    }
+    if (act?.data?.appKey !== "youtube_play") continue;
     const q = sanitizeText(act.data.query, 150);
     if (!q) {
       act.data.appKey = "youtube";
@@ -336,6 +350,7 @@ function buildConversationInput(history, message, notifications) {
 }
 
 const app = express();
+
 app.use((req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -346,6 +361,7 @@ app.use((req, res, next) => {
   }
   next();
 });
+
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/", (_req, res) => {
@@ -377,6 +393,7 @@ app.post("/api/twin/chat", async (req, res) => {
       res.status(400).json({ error: "মেসেজ খালি রাখা যাবে না।" });
       return;
     }
+
     const ai = getGeminiClient();
     if (!ai) {
       res.status(503).json({ error: "Render-এ GEMINI_API_KEY সেট করা নেই।" });
@@ -443,13 +460,14 @@ app.post("/api/twin/tts", async (req, res) => {
     res.status(400).json({ error: "ভয়েসের জন্য লেখা পাওয়া যায়নি।" });
     return;
   }
+
   const requestedVoice = sanitizeText(body.voice, 40);
   const voice = Object.prototype.hasOwnProperty.call(ALLOWED_VOICES, requestedVoice)
     ? requestedVoice
     : "Kore";
   const voiceMeta = ALLOWED_VOICES[voice];
-
   const cacheKey = `${voice}::${text}`;
+
   if (ttsCache.has(cacheKey)) {
     const cached = ttsCache.get(cacheKey);
     res.setHeader("Content-Type", cached.contentType);
